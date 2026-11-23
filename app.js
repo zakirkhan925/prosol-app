@@ -1708,7 +1708,8 @@
       // the products chosen for this order (from the searchable product list), keyed by ProductID, in the order they were added;
       // only rows with a quantity become order lines
       items: {}, added: [], catalogue: null, categories: [], filter: '',
-      gps: null, credit: null, last: {},   // last: the price this shop paid last time, per product (reference only)
+      gps: null, credit: null, last: {}, lastLoaded: false,   // last: the price this shop paid last time, per product (reference only)
+      stock: null,   // Net stock per product (QuickBooks on hand less what is promised), reference only
       // the salesperson who took the order owns it (commission, QuickBooks Sales Rep). A salesperson's login books for themself;
       // an office user chooses, starting from the shop's own salesperson.
       office: !(State.me && State.me.salespersonId), spId: o ? o.SalespersonID : '', spOptions: null
@@ -1727,27 +1728,33 @@
     // attach device GPS to the order when available (never blocks the order)
     if (!o) getPosition().then(function (pos) { st.gps = pos; }).catch(function () { st.gps = null; });
 
+    API.call('stock.forOrder').then(function (k) { st.stock = k; applyLast(); }).catch(function () { /* reference only */ });
     var custId = o ? o.CustomerID : q.customer;
     (custId ? API.call('customers.get', { CustomerID: custId }) : Promise.resolve(null)).then(function (c) { setCustomer(c); draw(); }).catch(function (e) { showError(e); draw(); });
     /** Shows the last prices on what is already on screen, without redrawing it (the user may be typing). */
     function applyLast() {
-      $all('#prodPick option', root).forEach(function (op) {
-        var l = st.last[op.value]; if (l && op.textContent.indexOf(' · last ') < 0) op.textContent += ' · last ' + money(l.CartonPrice);
-      });
-      $all('.cat-row[data-pid]', root).forEach(function (row) {
-        var l = st.last[row.dataset.pid], name = $('.cat-name', row);
-        if (!l || !name || $('.last-price', row)) return;
-        var sm = document.createElement('small'); sm.className = 'last-price';
-        sm.innerHTML = 'Last price for this shop: <b>' + money(l.CartonPrice) + '/ctn</b> on ' + fmtDate(l.Date, false);
-        name.appendChild(sm);
-      });
+      $all('#prodPick option', root).forEach(function (op) { var p = op.value && productById(op.value); if (p) op.textContent = optText(p); });
+      $all('.cat-row[data-pid]', root).forEach(function (row) { var box = $('.ref-info', row); if (box) box.innerHTML = refHtml(row.dataset.pid); });
+    }
+    /** Under each product: the previous rate for this shop and the Net stock (both for reference only). */
+    function refHtml(pid) {
+      var l = st.last[pid], k = st.stock && st.stock.products[pid], h = '';
+      if (l) h += '<small class="last-price">Previous rate for this shop: <b>' + money(l.CartonPrice) + '/ctn</b> on ' + fmtDate(l.Date, false) + '</small>';
+      else if (st.lastLoaded) h += '<small class="last-price none">Previous rate: this shop has not ordered this product in the app yet</small>';
+      if (k) h += '<small class="stock-net' + (k.Net < 0 ? ' short' : '') + '">Net stock: <b>' + esc(k.NetCtn) + ' ctn</b> (' + esc(k.Net) + ' ' + esc(k.Unit || '') + ')' + (k.Net < 0 ? ' — short' : '') + '</small>';
+      else if (st.stock) h += '<small class="stock-net none">Net stock: not known (product not linked to QuickBooks)</small>';
+      return h;
+    }
+    function optText(p) {
+      var l = st.last[p.ProductID], k = st.stock && st.stock.products[p.ProductID];
+      return p.Name + ' · ' + p.SKU + ' · ' + money(listCtnOf(p)) + '/ctn' + (l ? ' · prev ' + money(l.CartonPrice) : '') + (k ? ' · stock ' + k.NetCtn + ' ctn' : '');
     }
     function setCustomer(c) {
-      st.customer = c; st.last = {};
+      st.customer = c; st.last = {}; st.lastLoaded = false;
       if (c && st.office && !o) st.spId = c.SalespersonID || '';
       if (c) API.call('orders.lastPrices', { CustomerID: c.CustomerID, OrderID: o ? o.OrderID : '' }).then(function (lp) {   // without signal: simply no reference
         if (st.customer !== c) return;
-        st.last = lp || {}; applyLast();
+        st.last = lp || {}; st.lastLoaded = true; applyLast();
       }).catch(function () { /* reference only */ });
     }
 
@@ -1844,8 +1851,7 @@
         : found.length ? '— choose a product (' + found.length + ') —' : (st.filter ? 'No product matches "' + st.filter + '"' : 'All products are on the order');
       sel.innerHTML = '<option value="">' + esc(head) + '</option>' + names.map(function (g) {
         return '<optgroup label="' + esc(g) + '">' + groups[g].sort(function (a, b) { return a.Name.localeCompare(b.Name); }).map(function (p) {
-          return '<option value="' + esc(p.ProductID) + '" data-sku="' + esc(p.SKU) + '">' + esc(p.Name) + ' · ' + esc(p.SKU) + ' · ' + money(listCtnOf(p)) + '/ctn' +
-            (st.last[p.ProductID] ? ' · last ' + money(st.last[p.ProductID].CartonPrice) : '') + '</option>';
+          return '<option value="' + esc(p.ProductID) + '" data-sku="' + esc(p.SKU) + '">' + esc(optText(p)) + '</option>';
         }).join('') + '</optgroup>';
       }).join('');
     }
@@ -1890,8 +1896,7 @@
       var it = st.items[p.ProductID] || { Cartons: '', LooseUnits: '', CartonPrice: Math.round(Number(p.WholesalePrice) * Number(p.UnitsPerCarton) * 100) / 100, DiscountMode: 'AMT', DiscountAmount: '', DiscountPct: '', more: false };
       var id = esc(p.ProductID), listCtn = Math.round(Number(p.WholesalePrice) * Number(p.UnitsPerCarton) * 100) / 100;
       return '<div class="cat-row" data-pid="' + id + '" data-sku="' + esc(p.SKU) + '" data-key="' + esc((p.Name + ' ' + p.SKU).toLowerCase()) + '">' +
-        '<div class="cat-head"><div class="cat-name"><b>' + esc(p.Name) + '</b><small>' + esc(p.SKU) + ' · ' + esc(p.UnitsPerCarton) + ' ' + esc(p.Unit) + ' per carton · list ' + money(listCtn) + '/ctn' +
-          (st.last[p.ProductID] ? '</small><small class="last-price">Last price for this shop: <b>' + money(st.last[p.ProductID].CartonPrice) + '/ctn</b> on ' + fmtDate(st.last[p.ProductID].Date, false) : '') + '</small></div>' +
+        '<div class="cat-head"><div class="cat-name"><b>' + esc(p.Name) + '</b><small>' + esc(p.SKU) + ' · ' + esc(p.UnitsPerCarton) + ' ' + esc(p.Unit) + ' per carton · list ' + money(listCtn) + '/ctn</small><span class="ref-info">' + refHtml(p.ProductID) + '</span></div>' +
         '<button type="button" class="cat-del" data-del aria-label="Remove ' + esc(p.Name) + '">Remove</button></div>' +
         '<div class="cat-in"><label>Cartons<input type="number" inputmode="numeric" min="0" step="1" data-f="Cartons" value="' + esc(it.Cartons) + '" placeholder="0"></label>' +
         '<label>Price per carton<input type="number" inputmode="decimal" min="0" step="any" data-f="CartonPrice" value="' + esc(it.CartonPrice) + '"></label></div>' +
@@ -3295,7 +3300,7 @@
         $all('[data-drill]', root).forEach(function (a) { a.onclick = function () {
           var x = res.summary[Number(a.dataset.drill)], p = { page: '' };
           if (group === 'salesperson') p.sp = x.Key; else if (group === 'product') p.product = x.Key; else if (group === 'customer') p.customer = x.Key;
-          else if (group === 'date') { p.from = x.Key; p.to = x.Key; p.quick = ''; } else if (group === 'period') { p.from = x.Key + '-01'; p.to = x.Key + '-31'; p.quick = ''; }
+          else if (group === 'date') { p.from = x.Key; p.to = x.Key; p.quick = ''; } else if (group === 'period') { p.from = x.Key + '-01'; p.to = x.Key + '-' + new Date(Date.UTC(+x.Key.slice(0, 4), +x.Key.slice(5, 7), 0)).getUTCDate(); p.quick = ''; }
           if (group === 'order') return go('orders/' + encodeURIComponent(x.Key));
           p.group = NEXT_GROUP[group]; setQ(p);
         }; });
@@ -3429,17 +3434,38 @@
       var root = shell('Commission rates', html);
       var ruleModal = function (product, withSp) {
         var f = (withSp ? [{ name: 'SalespersonID', label: 'Salesperson', type: 'select', required: true, options: sps.map(function (s) { return { value: s.id, label: s.label }; }) }] : [])
-          .concat(product ? [] : [{ name: 'ProductID', label: 'Product', type: 'select', required: true, options: commCache.products.map(function (p) { return { value: p.ProductID, label: p.Name + ' (' + p.SKU + ')' }; }) }])
+          .concat(product || withSp ? [] : [{ name: 'ProductID', label: 'Product', type: 'select', required: true, options: commCache.products.map(function (p) { return { value: p.ProductID, label: p.Name + ' (' + p.SKU + ')' }; }) }])
           .concat([{ name: 'CommissionType', label: 'Type', type: 'select', required: true, options: [['FIXED_PER_CARTON', 'Fixed PKR per carton'], ['PERCENTAGE', 'Percentage of sales'], ['NO_COMMISSION', 'No commission']].map(function (o) { return { value: o[0], label: o[1] }; }) },
             { name: 'Rate', label: 'Rate (PKR per carton, or %)', type: 'number' },
             { name: 'BaseType', label: 'Percentage base', type: 'select', options: [['NET_EXCL_TAX', 'Net after discount, excl. tax'], ['GROSS', 'Gross'], ['NET_INCL_TAX', 'Net incl. tax']].map(function (o) { return { value: o[0], label: o[1] }; }), hint: 'Blank = system default' },
             { name: 'FractionRule', label: 'Part cartons', type: 'select', options: [['PROPORTIONAL', 'Proportional (½ carton = ½ rate)'], ['ROUND_DOWN', 'Round down'], ['ROUND_UP', 'Round up']].map(function (o) { return { value: o[0], label: o[1] }; }), hint: 'Blank = system default' },
             { name: 'EffectiveFrom', label: 'Effective from', type: 'date', required: true, dflt: todayStr() }]);
-        modal((withSp ? 'Salesperson rate' : 'Rate') + (product ? ' — ' + product.Name : ''), '<form id="rf">' + formHtml(f, product ? { CommissionType: product.CommissionType, Rate: product.Rate } : null) +
+        // a salesperson rate can be given to many products at once: a searchable checklist
+        var multi = withSp && !product;
+        var pickHtml = multi ? '<div class="field"><label>Products * <small id="rpN" style="font-weight:400;color:var(--muted)">(none chosen)</small></label>' +
+          '<input type="search" id="rpQ" placeholder="Search product name or SKU" autocomplete="off">' +
+          '<div class="btn-row" style="margin:6px 0"><button type="button" class="btn" id="rpAll">Select all shown</button><button type="button" class="btn" id="rpNone">Clear</button></div>' +
+          '<div id="rpList" style="max-height:230px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:4px 8px">' + commCache.products.map(function (p) {
+            return '<label class="rp-row" data-k="' + esc((p.Name + ' ' + p.SKU).toLowerCase()) + '" style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px">' +
+              '<input type="checkbox" value="' + esc(p.ProductID) + '" style="width:20px;height:20px;flex:none"><span>' + esc(p.Name) + ' <small style="color:var(--muted)">' + esc(p.SKU) + '</small></span></label>'; }).join('') +
+          '</div><div class="ferr" data-err="ProductIDs"></div></div>' : '';
+        modal((withSp ? 'Salesperson rate' : 'Rate') + (product ? ' — ' + product.Name : ''), '<form id="rf">' + pickHtml + formHtml(f, product ? { CommissionType: product.CommissionType, Rate: product.Rate } : null) +
           '<div class="btn-row"><button class="btn primary" type="submit">Save new rate</button><button class="btn" type="button" id="rc">Cancel</button></div></form>', function (m, close) {
           $('#rc', m).onclick = close; var fm = $('#rf', m);
-          fm.onsubmit = function (ev) { ev.preventDefault(); var b = $('button[type=submit]', fm); busy(b, true); var d = readForm(fm, f); if (product) d.ProductID = product.ProductID;
-            API.call('commission.setRule', d).then(function () { close(); toast('Rate saved.'); render(); }).catch(function (e) { busy(b, false); fieldError(fm, e); }); };
+          var chosen = function () { return $all('#rpList input:checked', m).map(function (x) { return x.value; }); };
+          if (multi) {
+            var count = function () { var n = chosen().length; $('#rpN', m).textContent = n ? '(' + n + ' chosen)' : '(none chosen)'; };
+            $('#rpQ', m).oninput = function () { var q = this.value.toLowerCase().trim(); $all('.rp-row', m).forEach(function (r) { r.style.display = !q || r.dataset.k.indexOf(q) >= 0 ? 'flex' : 'none'; }); };
+            $('#rpAll', m).onclick = function () { $all('.rp-row', m).forEach(function (r) { if (r.style.display !== 'none') $('input', r).checked = true; }); count(); };
+            $('#rpNone', m).onclick = function () { $all('#rpList input', m).forEach(function (x) { x.checked = false; }); count(); };
+            $('#rpList', m).onchange = count;
+          }
+          fm.onsubmit = function (ev) {
+            ev.preventDefault(); var b = $('button[type=submit]', fm); var d = readForm(fm, f); if (product) d.ProductID = product.ProductID;
+            if (multi) { d.ProductIDs = chosen(); if (!d.ProductIDs.length) return fieldError(fm, { message: 'Tick at least one product.', field: 'ProductIDs' }); }
+            busy(b, true);
+            API.call('commission.setRule', d).then(function (r) { close(); toast(r && r.saved ? 'Rate saved for ' + r.saved + ' product' + (r.saved === 1 ? '' : 's') + '.' : 'Rate saved.'); render(); }).catch(function (e) { busy(b, false); fieldError(fm, e); });
+          };
         });
       };
       $all('[data-set]', root).forEach(function (b) { b.onclick = function () { ruleModal(data.current[Number(b.dataset.set)], false); }; });
@@ -3982,12 +4008,30 @@
   function boot() {
     if (!State.token) return renderLogin();
     $('#root').innerHTML = '<div class="spinner">Loading…</div>';
-    return Local.init().then(function () { return API.call('auth.me'); }).then(function (d) {
+    return Local.init().then(function () {
+      // opened before with this sign-in: show the app at once from what this phone saved, and check with the server in the background
+      var b = Local.boot;
+      if (b && b.me && b.tok === State.token.slice(-10) && !Net.down()) {
+        State.me = b.me; State.settings = b.settings || {};
+        return Local.loadUser(b.me.userId).then(function () {
+          render();
+          Sync.run().then(function (sent) { if (!sent) Pack.refresh(); });
+          API.call('auth.me').then(function (d) {
+            var changed = JSON.stringify(d.me) !== JSON.stringify(State.me) || JSON.stringify(d.settings || {}) !== JSON.stringify(State.settings);
+            State.me = d.me; State.settings = d.settings || {};
+            if (changed) render();   // role, permissions or settings changed meanwhile
+          }).catch(function (e) {
+            if (e.code === 'SESSION') { State.clear(); renderLogin(e.message); }   // signed out elsewhere or expired: as before
+          });
+        });
+      }
+      return API.call('auth.me').then(function (d) {
       State.me = d.me; State.settings = d.settings || {};
-      return Local.loadUser(d.me.userId);
-    }).then(function () {
-      render();
-      if (!Net.down()) Sync.run().then(function (sent) { if (!sent) Pack.refresh(); });
+      return Local.loadUser(d.me.userId).then(function () {
+        render();
+        if (!Net.down()) Sync.run().then(function (sent) { if (!sent) Pack.refresh(); });
+      });
+      });
     }).catch(function (e) {
       if (e.code === 'PASSWORD_CHANGE_REQUIRED') return;
       if (e.code === 'OFFLINE') return renderOfflineStart();

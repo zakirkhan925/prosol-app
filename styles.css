@@ -204,3 +204,6 @@ body.paper-80 .print-doc [style*="justify-content:space-between"] > div { text-a
 .pay-opt input { width: 20px; height: 20px; margin: 0; flex: none; }
 .pay-opt:has(input:checked) { border-color: var(--brand-2); box-shadow: inset 3px 0 0 var(--brand-2); }
 .cat-name small.last-price { color: var(--brand-2); }
+.cat-name .ref-info small { display: block; }
+.cat-name small.none { color: var(--muted, #777); }
+.cat-name small.stock-net.short { color: #b42318; font-weight: 600; }
