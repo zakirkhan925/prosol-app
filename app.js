@@ -3141,9 +3141,10 @@
         '<dt>Still with me (not handed over)</dt><dd>' + (t.Waiting > 0 ? '<span class="badge warn">' + money(t.Waiting) + '</span>' : '<span class="badge good">' + money(0) + '</span>') + '</dd></dl></div>';
       html += '<div class="card"><h2>Cash handed to the office</h2>' + (res.handovers.length ? '<div class="scroll-x"><table class="tbl"><tr><th>Received</th><th>For day</th><th class="n">Amount</th><th>Received by</th><th class="n">Difference</th></tr>' +
         res.handovers.map(function (h) {
-          return '<tr><td>' + fmtDate(h.ReceivedAt) + '</td><td>' + fmtDate(h.HandoverDate, false) + '</td><td class="n"><b>' + money(h.CashReceived) + '</b></td><td>' + esc(h.ReceivedBy) + (h.Remarks ? '<br><small>' + esc(h.Remarks) + '</small>' : '') + '</td><td class="n">' +
+          return '<tr><td>' + fmtDate(h.ReceivedAt) + '</td><td>' + fmtDate(h.HandoverDate, false) + '</td><td class="n"><button type="button" class="linkbtn" data-ho="' + esc(h.HandoverID) + '"><b>' + money(h.CashReceived) + '</b></button></td><td>' + esc(h.ReceivedBy) + (h.Remarks ? '<br><small>' + esc(h.Remarks) + '</small>' : '') + '</td><td class="n">' +
             (Math.abs(h.Difference) > 0.005 ? '<span class="badge warn">' + money(h.Difference) + '</span>' : '—') + '</td></tr>';
-        }).join('') + '</table></div>' : '<p style="margin:0;color:var(--muted)">No cash handed over in these days.</p>') + '</div>';
+        }).join('') + '</table></div>' : '<p style="margin:0;color:var(--muted)">No cash handed over in these days.</p>') +
+        (res.handovers.length ? '<p class="hint" style="font-size:12px;color:var(--muted);margin:6px 0 0">Tap an amount to see from which shops it came.</p>' : '') + '</div>';
       html += '<div class="card"><h2>Day by day</h2>' + (res.days.length ? '<ul class="list">' + res.days.map(function (d, i) {
         return '<li><a class="row" href="#" data-day="' + i + '"><div><b>' + fmtDate(d.Date, false) + '</b><br><small>' + (d.Stops ? d.Stops + ' deliver' + (d.Stops === 1 ? 'y' : 'ies') + ' · ' : '') +
           (d.Collections ? d.Collections + ' old credit · ' : '') + 'collected ' + money(d.Collected) + (d.ReceivedByName ? ' · received by ' + esc(d.ReceivedByName) : '') + '</small></div>' +
@@ -3151,6 +3152,18 @@
       }).join('') + '</ul>' : '<p style="margin:0;color:var(--muted)">Nothing in these days.</p>') + '</div>';
       var root = shell('My cash', html);
       $('#mcF', root).onsubmit = function (ev) { ev.preventDefault(); go('mycash?from=' + encodeURIComponent($('#mcFrom', root).value) + '&to=' + encodeURIComponent($('#mcTo', root).value)); };
+      $all('[data-ho]', root).forEach(function (bt) { bt.onclick = function () {
+        API.call('cash.myHandover', { HandoverID: bt.dataset.ho }).then(function (x) {
+          modal('Handed over ' + money(x.CashReceived), '<p style="margin:0 0 8px;font-size:14px;color:var(--muted)">For ' + fmtDate(x.HandoverDate, false) + ' · received by ' + esc(x.ReceivedBy) + ', ' + fmtDate(x.ReceivedAt) + '</p>' +
+            '<div class="scroll-x"><table class="tbl"><tr><th>Shop</th><th>For</th><th class="n">Amount</th></tr>' + x.rows.map(function (r) {
+              return '<tr><td><b>' + esc(r.Customer) + '</b><br><small>' + esc(r.CustomerCode) + (r.At ? ' · ' + fmtDate(r.At) : '') + '</small></td><td>' + esc(r.Kind) + (r.OrderNo ? '<br><small>' + esc(r.OrderNo) + '</small>' : '') +
+                (r.Remarks ? '<br><small>' + esc(r.Remarks) + '</small>' : '') + '</td><td class="n">' + money(r.Amount) + '</td></tr>';
+            }).join('') + '<tr><td colspan="2"><b>Total collected</b></td><td class="n"><b>' + money(x.Collected) + '</b></td></tr>' +
+            '<tr><td colspan="2">Received by the office</td><td class="n">' + money(x.CashReceived) + '</td></tr>' +
+            (Math.abs(x.Difference) > 0.005 ? '<tr><td colspan="2">Difference' + (x.Remarks ? '<br><small>' + esc(x.Remarks) + '</small>' : '') + '</td><td class="n"><span class="badge warn">' + money(x.Difference) + '</span></td></tr>' : '') +
+            '</table></div><div class="btn-row"><button class="btn" id="mhClose">Close</button></div>', function (m, close) { $('#mhClose', m).onclick = close; });
+        }).catch(showError);
+      }; });
       $all('[data-day]', root).forEach(function (a) { a.onclick = function (ev) {
         ev.preventDefault(); var d = res.days[Number(a.dataset.day)];
         API.call('cash.myDay', { Date: d.Date }).then(function (list) {

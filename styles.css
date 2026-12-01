@@ -207,3 +207,5 @@ body.paper-80 .print-doc [style*="justify-content:space-between"] > div { text-a
 .cat-name .ref-info small { display: block; }
 .cat-name small.none { color: var(--muted, #777); }
 .cat-name small.stock-net.short { color: #b42318; font-weight: 600; }
+
+.linkbtn { background: none; border: 0; padding: 0; color: var(--brand-2); text-decoration: underline; cursor: pointer; font: inherit; }
