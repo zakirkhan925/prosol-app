@@ -730,7 +730,7 @@
         if (action === 'auth.me') Local.saveBoot(data);
         if (CACHED[action] && Local.uid) remember(action, p, data);
         if (action === 'delivery.trip') Pack.putTrip(data);
-        if (action === 'customers.get' || action === 'customers.captureLocation') Pack.putCustomer(data);
+        if (action === 'customers.get' || action === 'customers.captureLocation' || action === 'customers.setLocation') Pack.putCustomer(data);
         if (action.indexOf('delivery.') === 0 && data && data.StopsList) Pack.putTrip(data);
         if (wasQueueable || action === 'orders.submit' || action === 'orders.cancel') { clearTimeout(refreshTimer); refreshTimer = setTimeout(Pack.refresh, 4000); }
       },
@@ -833,10 +833,12 @@
     { path: 'trips', label: 'Trips', ic: '🚛', perm: ['delivery.plan', 'delivery.view.all'], routePerm: ['delivery.plan', 'delivery.view.all', 'delivery.own'] },
     { path: 'returns', label: 'Returns', ic: '↩', perm: ['returns.create', 'returns.approve', 'delivery.view.all'] },
     { path: 'store', label: 'Loading list', ic: '📦', perm: 'store.view' },
+    { path: 'storeback', label: 'Received back', ic: '📥', perm: 'store.view' },
     { path: 'stock', label: 'Stock', ic: '🏬', perm: 'stock.view' },
     { path: 'gpsreview', label: 'GPS review', ic: '🛰', perm: ['delivery.plan', 'delivery.view.all'] },
     { path: 'collect', label: 'Receive payment', ic: '💰', perm: 'credit.collect', routePerm: 'credit.collect', collector: true },
     { path: 'cash', label: 'Cash collection', ic: '💵', perm: 'cash.view' },
+    { path: 'mycash', label: 'My cash', ic: '💵', perm: ['delivery.own', 'credit.collect'], self: true },
     { path: 'reclass', label: 'Tender reclass', ic: '🔁', perm: 'cash.receive' },
     { path: 'gpsfill', label: 'Shop GPS from deliveries', ic: '📍', perm: 'customers.manage' },
     { path: 'fleet', label: 'Fleet', ic: '🚐', perm: ['drivers.manage', 'vehicles.manage'] },
@@ -855,10 +857,11 @@
     { path: 'profile', label: 'Profile', ic: '👤', perm: null }
   ];
   /** Mobile bottom bar: first four permitted main sections + More. */
-  function navAllowed(n) { return (!n.perm || can(n.perm)) && (!n.driverOnly || !!(State.me && State.me.driverId)) && (!n.collector || isCollector()); }
+  function navAllowed(n) { return (!n.perm || can(n.perm)) && (!n.driverOnly || !!(State.me && State.me.driverId)) && (!n.collector || isCollector()) &&
+    (!n.self || !!(State.me && (State.me.driverId || State.me.salespersonId))); }
   /** Mobile bottom bar per role (spec: salesperson Home/Customers/Orders/Visits; driver Home/Deliveries/Map/Completed), then More. */
   var BOTTOM_BY_ROLE = { SALESPERSON: ['home', 'customers', 'orders', 'visits'], DRIVER: ['home', 'deliveries', 'map', 'completed'],
-    DISTRIBUTION_MANAGER: ['home', 'planning', 'trips', 'returns'], ACCOUNTS: ['home', 'commission', 'quickbooks', 'returns'], STORE_KEEPER: ['home', 'store', 'stock'] };
+    DISTRIBUTION_MANAGER: ['home', 'planning', 'trips', 'returns'], ACCOUNTS: ['home', 'commission', 'quickbooks', 'returns'], STORE_KEEPER: ['home', 'store', 'storeback', 'stock'] };
   function bottomItems() {
     var pref = BOTTOM_BY_ROLE[State.me && State.me.roleCode] || ['home', 'customers', 'orders', 'products'];
     var main = pref.map(function (p) { return NAV.filter(function (n) { return n.path === p && navAllowed(n); })[0]; }).filter(Boolean);
@@ -1166,20 +1169,22 @@
         (c.Mine === false && State.me && State.me.salespersonId ? '<p class="hint" style="font-size:12px;color:var(--muted);margin:6px 0 0">Orders and visits you record here are yours (your commission). You do not see the other salesperson\'s orders.</p>' : '') : '') + '</div>';
 
     html += '<div class="card"><h2>Location</h2><div class="gps-box' + (hasGps ? ' ok' : '') + '" id="gpsBox">' +
-      (hasGps ? '<dl class="kv"><dt>Latitude</dt><dd>' + c.Latitude.toFixed(6) + '</dd><dt>Longitude</dt><dd>' + c.Longitude.toFixed(6) + '</dd><dt>Accuracy</dt><dd>' + Math.round(c.GPSAccuracy) + ' m</dd><dt>Captured</dt><dd>' + fmtDate(c.LocationCapturedAt) + '</dd><dt>Captured by</dt><dd>' + esc(c.LocationCapturedByName) + '</dd></dl>' +
+      (hasGps ? '<dl class="kv"><dt>Latitude</dt><dd>' + c.Latitude.toFixed(6) + '</dd><dt>Longitude</dt><dd>' + c.Longitude.toFixed(6) + '</dd><dt>Accuracy</dt><dd>' + (c.GPSAccuracy === '' || c.GPSAccuracy === null || c.GPSAccuracy === undefined ? 'entered by hand' : Math.round(c.GPSAccuracy) + ' m') + '</dd><dt>Captured</dt><dd>' + fmtDate(c.LocationCapturedAt) + '</dd><dt>Captured by</dt><dd>' + esc(c.LocationCapturedByName) + '</dd></dl>' +
         '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + mapsView(c.Latitude, c.Longitude) + '">View on map</a><a class="btn" target="_blank" rel="noopener" href="' + mapsNav(c.Latitude, c.Longitude) + '">Navigate</a></div>'
         : '<p style="margin:0 0 6px">No GPS location saved for this customer.</p>') +
-      (can('customers.location') ? '<div class="btn-row"><button class="btn primary" id="capBtn">' + (hasGps ? 'Update location' : 'Capture current location') + '</button></div><p class="hint" style="font-size:12px;color:var(--muted)">Stand at the shop entrance. The location comes from this device\'s GPS.</p>' : '') + '</div></div>';
+      (can('customers.location') ? '<div class="btn-row"><button class="btn primary" id="capBtn">' + (hasGps ? 'Update location' : 'Capture current location') + '</button></div><p class="hint" style="font-size:12px;color:var(--muted)">Stand at the shop entrance. The location comes from this device\'s GPS.</p>' : '') +
+      (can('customers.manage') ? '<div class="btn-row"><button class="btn" id="locType">📋 Enter latitude &amp; longitude</button></div>' : '') + '</div></div>';
 
     if (c.LocationHistory && c.LocationHistory.length) {
       html += '<div class="card"><h2>Location history</h2><div class="scroll-x"><table class="tbl"><tr><th>When</th><th>By</th><th>Old</th><th>New</th><th>Acc.</th><th>Reason</th></tr>' +
         c.LocationHistory.map(function (h) {
           var o = h.OldLatitude !== '' ? Number(h.OldLatitude).toFixed(5) + ', ' + Number(h.OldLongitude).toFixed(5) : '—';
-          return '<tr><td>' + fmtDate(h.CapturedAt) + '</td><td>' + esc(h.CapturedByName) + '</td><td>' + o + '</td><td>' + Number(h.NewLatitude).toFixed(5) + ', ' + Number(h.NewLongitude).toFixed(5) + '</td><td>' + Math.round(h.Accuracy) + ' m</td><td>' + esc(h.Reason) + '</td></tr>';
+          return '<tr><td>' + fmtDate(h.CapturedAt) + '</td><td>' + esc(h.CapturedByName) + '</td><td>' + o + '</td><td>' + Number(h.NewLatitude).toFixed(5) + ', ' + Number(h.NewLongitude).toFixed(5) + '</td><td>' + (h.Source === 'MANUAL' || h.Accuracy === '' || h.Accuracy === null ? 'typed' : Math.round(h.Accuracy) + ' m') + '</td><td>' + esc(h.Reason) + '</td></tr>';
         }).join('') + '</table></div></div>';
     }
     shell(c.ShopName, html, { back: 'customers' });
     if ($('#capBtn')) $('#capBtn').onclick = function () { captureFlow(c); };
+    if ($('#locType')) $('#locType').onclick = function () { typeLocation(c); };
     if ($('#qbMap')) $('#qbMap').onclick = function () { qbMapModal('customer', c); };
     if ($('#crRecv')) $('#crRecv').onclick = function () { collectCredit(c.CustomerID, c.ShopName, render); };
     if ($('#shopRet')) $('#shopRet').onclick = function () { shopReturn(c.CustomerID, c.ShopName); };
@@ -1189,6 +1194,32 @@
         .catch(function (e) { busy(b, false); showError(e); });
     };
     if ($('#visitBtn')) $('#visitBtn').onclick = function () { visitModal(c); };
+  }
+
+  /** The office types or pastes the shop's latitude and longitude (or a Google Maps link); checked on the server. */
+  function typeLocation(c) {
+    var hasGps = typeof c.Latitude === 'number' && c.Latitude !== '';
+    modal('Enter latitude & longitude',
+      '<div class="field"><label>Latitude, longitude *</label><input type="text" id="ltText" placeholder="33.684400, 73.047900" autocomplete="off">' +
+      '<div class="hint" style="font-size:12px;color:var(--muted)">Paste from Google Maps: press and hold the shop on the map and copy the numbers, or paste the link of the place.</div><div class="ferr" data-err="Text"></div></div>' +
+      '<p id="ltPrev" style="font-size:13px;margin:4px 0"></p>' +
+      (hasGps ? '<div class="field"><label>Reason for changing the location *</label><input type="text" id="ltReason" placeholder="e.g. old pin was wrong, shop moved"><div class="ferr" data-err="Reason"></div></div>' : '') +
+      '<div class="btn-row"><button class="btn primary" id="ltSave">Save location</button><button class="btn" id="ltCancel">Cancel</button></div>',
+      function (m, close) {
+        var inp = $('#ltText', m);
+        inp.oninput = function () {
+          var x = inp.value.match(/(-?\d+\.\d+)\s*[,;\s]\s*(-?\d+\.\d+)/);
+          $('#ltPrev', m).innerHTML = x ? 'Latitude <b>' + esc(x[1]) + '</b> · Longitude <b>' + esc(x[2]) + '</b>' : '';
+        };
+        $('#ltCancel', m).onclick = close;
+        $('#ltSave', m).onclick = function () {
+          var b = this; busy(b, true);
+          API.call('customers.setLocation', { CustomerID: c.CustomerID, Text: inp.value.trim(), Reason: hasGps ? $('#ltReason', m).value.trim() : '' })
+            .then(function (fresh) { close(); toast('Location saved.'); drawCustomer(fresh); })
+            .catch(function (e) { busy(b, false); fieldError(m, e); });
+        };
+        setTimeout(function () { inp.focus(); }, 50);
+      });
   }
 
   function captureFlow(c) {
@@ -3041,6 +3072,93 @@
           if (!y) return; busy(b, true);
           API.call('store.handover', { DeliveryID: t.DeliveryID }).then(function () { toast(t.TripNo + ' handed over.'); render(); }).catch(function (e) { busy(b, false); showError(e); });
         });
+      }; });
+    }).catch(showError);
+  };
+
+  // ---------- received back at day end: what was not delivered and what the drivers took back from shops ----------
+  VIEWS.storeback = function (r) {
+    var q = r.q;
+    loading('Received back');
+    API.call('store.backList', { date: q.date || '' }).then(function (res) {
+      var tbl = function (lines) {
+        return '<div class="scroll-x"><table class="tbl"><tr><th>Product</th><th class="n">Cartons</th><th class="n">Loose</th><th class="n">Total units</th></tr>' + lines.map(function (x) {
+          return '<tr><td>' + esc(x.ProductName) + '<br><small>' + esc(x.SKU) + ' · ' + x.UnitsPerCarton + ' ' + esc(x.Unit) + '/ctn</small></td><td class="n"><b>' + qty(x.Cartons) + '</b></td><td class="n">' +
+            (x.Loose ? qty(x.Loose) + ' ' + esc(x.Unit) : '—') + '</td><td class="n">' + qty(x.Units) + '</td></tr>'; }).join('') + '</table></div>';
+      };
+      var part = function (title, lines, none) { return '<h3 style="margin:12px 0 4px;font-size:15px">' + title + '</h3>' + (lines.length ? tbl(lines) : '<p style="margin:0;color:var(--muted);font-size:14px">' + none + '</p>'); };
+      var html = '<div class="print-doc"><form class="card noprint" id="sbF"><label style="font-size:13px">Day<input type="date" id="sbD" value="' + esc(res.date) + '"></label>' +
+        '<div class="btn-row"><button class="btn primary" type="submit">Show</button><button class="btn" type="button" id="sbPrint">Print / Save PDF</button></div>' +
+        '<p class="hint" style="font-size:13px;color:var(--muted);margin:6px 0 0">Trips of the day: the goods that were not delivered and the goods the driver took back from shops, which come back to the store.</p></form>' +
+        '<div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><div>' + docLogo() + '<div style="font-size:18px;font-weight:800">' + esc(State.settings.COMPANY_NAME || 'Prosol Foods') + '</div></div>' +
+        '<div style="text-align:right"><div style="font-size:17px;font-weight:700">RECEIVED BACK</div><div>' + fmtDate(res.date, false) + ' · ' + res.trips.length + ' trip' + (res.trips.length === 1 ? '' : 's') + '</div></div></div></div>';
+      if (!res.trips.length) html += '<div class="empty card">No trips went out on this day.</div>';
+      else {
+        html += '<div class="card"><h2>Day total</h2>' + part('Not delivered', res.totalNotDelivered, 'Everything was delivered.') + part('Taken back from shops', res.totalTakenBack, 'Nothing taken back.') + '</div>';
+        html += res.trips.map(function (t, i) {
+          var none = !t.NotDelivered.length && !t.TakenBack.length;
+          return '<div class="card" style="page-break-inside:avoid"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h2 style="margin:0">' + esc(t.TripNo) + '</h2>' +
+            '<div style="font-size:14px;color:var(--muted)">Driver ' + esc(t.Driver) + ' · vehicle ' + esc(t.Vehicle) + (t.Route ? ' · ' + esc(t.Route) : '') + ' · ' + esc(t.StatusLabel) + ' · ' + qty(t.Cartons) + ' ctn back</div></div>' +
+            (t.ReceivedBackAt ? '<span class="badge good">Received back</span>' : none ? '<span class="badge">Nothing to receive</span>' : '<span class="badge warn">Not received yet</span>') + '</div>' +
+            part('Not delivered' + (t.NotDeliveredShops ? ' (' + t.NotDeliveredShops + ' order' + (t.NotDeliveredShops === 1 ? '' : 's') + ')' : ''), t.NotDelivered, 'Everything was delivered.') +
+            part('Taken back from shops' + (t.Returns ? ' (' + t.Returns + ' return' + (t.Returns === 1 ? '' : 's') + ')' : ''), t.TakenBack, 'Nothing taken back.') +
+            (t.ReceivedBackAt ? '<p style="font-size:13px;margin:6px 0 0">Received back by ' + esc(t.ReceivedBackBy) + ', ' + fmtDate(t.ReceivedBackAt) + (t.ReceivedBackRemarks ? ' · ' + esc(t.ReceivedBackRemarks) : '') + '</p>'
+              : (res.canReceive ? '<div class="btn-row noprint"><button class="btn primary" data-rb="' + i + '">✔ Received back from driver</button></div>' +
+                (t.Status !== 'COMPLETED' ? '<p class="hint noprint" style="font-size:12px;color:var(--muted);margin:4px 0 0">The driver has not ended this trip yet.</p>' : '') : '')) +
+            '<div class="printonly"><div style="display:flex;justify-content:space-between;margin-top:30px;font-size:13px"><div>______________________<br>Store keeper</div><div>______________________<br>Driver</div></div></div></div>';
+        }).join('');
+      }
+      html += '</div>';
+      var root = shell('Received back', html);
+      $('#sbF', root).onsubmit = function (ev) { ev.preventDefault(); go('storeback?date=' + encodeURIComponent($('#sbD', root).value)); };
+      $('#sbPrint', root).onclick = function () { window.print(); };
+      $all('[data-rb]', root).forEach(function (b) { b.onclick = function () {
+        var t = res.trips[Number(b.dataset.rb)];
+        modal('Received back', '<p>The goods of <b>' + esc(t.TripNo) + '</b> (' + qty(t.Cartons) + ' cartons) were received back from ' + esc(t.Driver) + '?</p>' +
+          (t.Status !== 'COMPLETED' ? '<div class="alert warn">The driver has not ended this trip yet. Deliveries recorded after this will not change this list.</div>' : '') +
+          '<div class="field"><label>Remarks (optional)</label><input type="text" id="rbRem" placeholder="e.g. 1 carton short, 2 packs damaged"></div>' +
+          '<div class="btn-row"><button class="btn primary" id="rbOk">Yes, received back</button><button class="btn" id="rbNo">Cancel</button></div>', function (m, close) {
+          $('#rbNo', m).onclick = close;
+          $('#rbOk', m).onclick = function () {
+            var bb = this; busy(bb, true);
+            API.call('store.receiveBack', { DeliveryID: t.DeliveryID, Remarks: $('#rbRem', m).value.trim() }).then(function () { close(); toast(t.TripNo + ' received back.'); render(); })
+              .catch(function (e) { busy(bb, false); fieldError(m, e); });
+          };
+        });
+      }; });
+    }).catch(showError);
+  };
+
+  // ---------- my cash: a driver's or salesperson's own cash handed to the office ----------
+  VIEWS.mycash = function (r) {
+    var q = r.q;
+    loading('My cash');
+    API.call('cash.mine', { from: q.from || '', to: q.to || '' }).then(function (res) {
+      var t = res.totals;
+      var html = '<form class="card" id="mcF"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label style="font-size:13px">From<input type="date" id="mcFrom" value="' + esc(res.from) + '"></label>' +
+        '<label style="font-size:13px">To<input type="date" id="mcTo" value="' + esc(res.to) + '"></label></div><div class="btn-row"><button class="btn primary" type="submit">Show</button></div></form>' +
+        '<div class="card"><dl class="kv"><dt>Collected (these days)</dt><dd><b>' + money(t.Collected) + '</b></dd><dt>Handed to the office (these days)</dt><dd><b>' + money(t.HandedOver) + '</b></dd>' +
+        '<dt>Still with me (not handed over)</dt><dd>' + (t.Waiting > 0 ? '<span class="badge warn">' + money(t.Waiting) + '</span>' : '<span class="badge good">' + money(0) + '</span>') + '</dd></dl></div>';
+      html += '<div class="card"><h2>Cash handed to the office</h2>' + (res.handovers.length ? '<div class="scroll-x"><table class="tbl"><tr><th>Received</th><th>For day</th><th class="n">Amount</th><th>Received by</th><th class="n">Difference</th></tr>' +
+        res.handovers.map(function (h) {
+          return '<tr><td>' + fmtDate(h.ReceivedAt) + '</td><td>' + fmtDate(h.HandoverDate, false) + '</td><td class="n"><b>' + money(h.CashReceived) + '</b></td><td>' + esc(h.ReceivedBy) + (h.Remarks ? '<br><small>' + esc(h.Remarks) + '</small>' : '') + '</td><td class="n">' +
+            (Math.abs(h.Difference) > 0.005 ? '<span class="badge warn">' + money(h.Difference) + '</span>' : '—') + '</td></tr>';
+        }).join('') + '</table></div>' : '<p style="margin:0;color:var(--muted)">No cash handed over in these days.</p>') + '</div>';
+      html += '<div class="card"><h2>Day by day</h2>' + (res.days.length ? '<ul class="list">' + res.days.map(function (d, i) {
+        return '<li><a class="row" href="#" data-day="' + i + '"><div><b>' + fmtDate(d.Date, false) + '</b><br><small>' + (d.Stops ? d.Stops + ' deliver' + (d.Stops === 1 ? 'y' : 'ies') + ' · ' : '') +
+          (d.Collections ? d.Collections + ' old credit · ' : '') + 'collected ' + money(d.Collected) + (d.ReceivedByName ? ' · received by ' + esc(d.ReceivedByName) : '') + '</small></div>' +
+          (d.Waiting > 0 ? '<span class="badge warn">' + money(d.Waiting) + ' with me</span>' : d.Collected > 0 ? '<span class="badge good">Handed over</span>' : '<span class="badge">No cash</span>') + '</a></li>';
+      }).join('') + '</ul>' : '<p style="margin:0;color:var(--muted)">Nothing in these days.</p>') + '</div>';
+      var root = shell('My cash', html);
+      $('#mcF', root).onsubmit = function (ev) { ev.preventDefault(); go('mycash?from=' + encodeURIComponent($('#mcFrom', root).value) + '&to=' + encodeURIComponent($('#mcTo', root).value)); };
+      $all('[data-day]', root).forEach(function (a) { a.onclick = function (ev) {
+        ev.preventDefault(); var d = res.days[Number(a.dataset.day)];
+        API.call('cash.myDay', { Date: d.Date }).then(function (list) {
+          modal(fmtDate(d.Date, false), '<ul class="list">' + list.map(function (x) {
+            return '<li><div class="row"><div><b>' + esc(x.Customer) + '</b><br><small>' + (x.OrderNo ? esc(x.OrderNo) + ' · ' : '') + esc(x.PaymentLabel || '') + (x.DeliveredAt ? ' · ' + fmtDate(x.DeliveredAt) : '') + '</small></div>' +
+              '<div style="text-align:right">' + (x.Cash > 0 ? money(x.Cash) + '<br>' + (x.Received ? '<span class="badge good">Handed over</span>' : '<span class="badge warn">With me</span>') : '<span class="badge">No cash</span>') + '</div></div></li>';
+          }).join('') + '</ul><div class="btn-row"><button class="btn" id="mdClose">Close</button></div>', function (m, close) { $('#mdClose', m).onclick = close; });
+        }).catch(showError);
       }; });
     }).catch(showError);
   };
